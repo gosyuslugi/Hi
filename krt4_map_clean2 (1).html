@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КРТ-4 — границы территории (Шадринск)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html,body{margin:0;height:100%;font-family:Arial,sans-serif}
+  #map{position:absolute;inset:0}
+  #bar{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;
+       background:rgba(255,255,255,.95);padding:8px 10px;border-radius:8px;
+       box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:13px;white-space:nowrap}
+  #bar button{margin:0 3px;padding:5px 9px;border:1px solid #999;border-radius:5px;
+       background:#fff;cursor:pointer;font-size:13px}
+  #bar button.on{background:#2b6cbf;color:#fff;border-color:#2b6cbf}
+  #shift{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:1000;
+       background:rgba(255,255,255,.95);padding:6px 12px;border-radius:8px;
+       box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:13px}
+  #coords{position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:1000;
+       background:rgba(255,255,255,.97);padding:8px 12px;border-radius:8px;
+       box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:12px;display:none;
+       max-height:45vh;overflow:auto;white-space:pre}
+  #err{position:fixed;inset:0;z-index:2000;background:#fff;display:none;
+       align-items:center;justify-content:center;text-align:center;padding:20px;font-size:15px}
+</style>
+</head>
+<body>
+<div id="err"><div>Не удалось загрузить библиотеку карты.<br>Проверьте интернет-соединение и обновите страницу (F5).</div></div>
+<div id="map"></div>
+<div id="bar">
+  <button id="bWhole">✥ Весь контур</button>
+  <button id="bReset">↺ Сброс</button>
+  <button id="bKml">⬇ KML</button>
+  <button id="bCoords">Показать координаты</button>
+  <button id="bLayer">Схема OSM</button>
+</div>
+<div id="shift">Сдвиг: 0 м С, 0 м В</div>
+<div id="coords"></div>
+<script>
+// Границы КРТ-4 (WGS-84, пересчёт из МСК-45)
+var ORIG = [
+ [56.11649755,63.66217340],[56.11637630,63.66217135],[56.11558300,63.66142538],
+ [56.11540956,63.66201653],[56.11528371,63.66189107],[56.11500625,63.66277627],
+ [56.11483771,63.66260701],[56.11493040,63.66231130],[56.11437647,63.66175080],
+ [56.11367483,63.66105317],[56.11385710,63.66047031],[56.11447562,63.65848085],
+ [56.11517531,63.65918344],[56.11582663,63.65983718],[56.11650631,63.66051977]
+];
+var PTS = ORIG.map(function(p){return p.slice();});
+var whole = false, dragging = null, dragBase = null, dragStart = null;
+
+var sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'});
+var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19, attribution:'© OpenStreetMap'});
+var map = L.map('map',{layers:[sat]});
+map.fitBounds(L.latLngBounds(PTS).pad(0.25));
+
+var poly = L.polygon(PTS,{color:'#e03131',weight:3,fillColor:'#3b6bd2',fillOpacity:0.18}).addTo(map);
+
+var dotIcon = L.divIcon({className:'hd', iconSize:[10,10], html:'<div style="width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid #e03131;box-shadow:0 0 3px rgba(0,0,0,.5)"></div>'});
+var handles = [];
+
+function rebuildHandles(){
+  handles.forEach(function(h){map.removeLayer(h);});
+  handles = [];
+  PTS.forEach(function(p,i){
+    var m = L.marker(p,{draggable:true, icon:dotIcon, opacity:0, interactive:true}).addTo(map);
+    m.on('mouseover',function(){ if(!m._drag){ m.setOpacity(1);} });
+    m.on('mouseout',function(){ if(!m._drag){ m.setOpacity(0);} });
+    m.on('dragstart',function(e){
+      m._drag = true;
+      if(whole){ dragBase = PTS.map(function(q){return q.slice();}); dragStart = e.target.getLatLng(); }
+    });
+    m.on('drag',function(e){
+      var ll = e.target.getLatLng();
+      if(whole && dragBase){
+        var dLat = ll.lat - dragStart.lat, dLng = ll.lng - dragStart.lng;
+        PTS = dragBase.map(function(q){return [q[0]+dLat, q[1]+dLng];});
+        poly.setLatLngs(PTS);
+        handles.forEach(function(h,j){ h.setLatLng(PTS[j]); });
+      } else {
+        PTS[i] = [ll.lat, ll.lng];
+        poly.setLatLngs(PTS);
+      }
+      updShift();
+    });
+    m.on('dragend',function(){ m._drag=false; setTimeout(function(){m.setOpacity(0);},800); });
+    handles.push(m);
+  });
+}
+rebuildHandles();
+
+function updShift(){
+  var midLat = 56.115, mPerDegLat = 111132, mPerDegLng = 111320*Math.cos(midLat*Math.PI/180);
+  var dN = (PTS[0][0]-ORIG[0][0])*mPerDegLat, dE = (PTS[0][1]-ORIG[0][1])*mPerDegLng;
+  document.getElementById('shift').innerHTML =
+    'Сдвиг: <b>'+dN.toFixed(1)+' м</b> С, <b>'+dE.toFixed(1)+' м</b> В';
+}
+
+document.getElementById('bWhole').onclick = function(){
+  whole = !whole; this.classList.toggle('on', whole);
+};
+document.getElementById('bReset').onclick = function(){
+  PTS = ORIG.map(function(p){return p.slice();});
+  poly.setLatLngs(PTS); rebuildHandles(); updShift();
+};
+document.getElementById('bKml').onclick = function(){
+  var c = PTS.map(function(p){return p[1].toFixed(8)+','+p[0].toFixed(8);}).join(' ');
+  var kml = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>КРТ-4 (отредактировано)</name><Placemark><name>Территория КРТ-4</name><Polygon><outerBoundaryIs><LinearRing><coordinates>'+c+'</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>';
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([kml],{type:'application/vnd.google-earth.kml+xml'}));
+  a.download = 'krt4_edited.kml'; a.click();
+};
+document.getElementById('bCoords').onclick = function(){
+  var el = document.getElementById('coords');
+  if(el.style.display==='block'){ el.style.display='none'; return; }
+  el.innerHTML = PTS.map(function(p,i){return (i+1)+'. '+p[0].toFixed(6)+' с.ш., '+p[1].toFixed(6)+' в.д.';}).join('<br>');
+  el.style.display = 'block';
+};
+var cur = sat;
+document.getElementById('bLayer').onclick = function(){
+  if(cur===sat){ map.removeLayer(sat); map.addLayer(osm); cur=osm; this.textContent='Спутник'; }
+  else { map.removeLayer(osm); map.addLayer(sat); cur=sat; this.textContent='Схема OSM'; }
+};
+
+setTimeout(function(){
+  if(typeof L === 'undefined'){
+    document.getElementById('err').style.display = 'flex';
+    document.getElementById('map').style.display = 'none';
+    document.getElementById('bar').style.display = 'none';
+    document.getElementById('shift').style.display = 'none';
+  }
+}, 4000);
+</script>
+</body>
+</html>
